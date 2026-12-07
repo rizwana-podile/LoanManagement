@@ -8,10 +8,16 @@
  */
 
 function calculateEMI(principal, annualRate, tenureMonths) {
-  if (tenureMonths <= 0) {
+  if (!Number.isFinite(principal) || principal <= 0) {
+    throw new Error('Principal must be greater than 0');
+  }
+  if (!Number.isFinite(tenureMonths) || tenureMonths <= 0) {
     throw new Error('Tenure months must be greater than 0');
   }
-  if (annualRate <= 0) {
+  if (!Number.isFinite(annualRate) || annualRate < 0) {
+    throw new Error('Annual interest rate cannot be negative');
+  }
+  if (annualRate === 0) {
     return Math.round((principal / tenureMonths) * 100) / 100;
   }
 
@@ -42,11 +48,8 @@ function generateAmortizationSchedule(principal, annualRate, tenureMonths, start
   const start = new Date(startDate);
 
   for (let month = 1; month <= tenureMonths; month++) {
-    // Due date is next month on same day or 5th of next month
-    const dueDate = new Date(start);
-    dueDate.setMonth(start.getMonth() + month);
-    // Standardize to 5th or 10th of month
-    dueDate.setDate(5);
+    // Construct target month directly on the 5th to avoid Jan 31 -> Mar overflow
+    const dueDate = new Date(start.getFullYear(), start.getMonth() + month, 5);
 
     let interestComponent = Math.round(remainingBalance * monthlyRate * 100) / 100;
     let principalComponent = Math.round((emiAmount - interestComponent) * 100) / 100;

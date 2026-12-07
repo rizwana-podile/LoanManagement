@@ -6,6 +6,24 @@ const { checkOverdueInstallments } = require('../services/overdueService');
 const { createNotification, notifyRoles } = require('../services/notificationService');
 const { logAudit } = require('../services/auditService');
 
+const computeLoanTermEndDate = (startDate, tenureMonths) => {
+  const start = new Date(startDate);
+  const targetMonthIndex = start.getMonth() + tenureMonths;
+  const targetYear = start.getFullYear() + Math.floor(targetMonthIndex / 12);
+  const targetMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const daysInTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const clampedDay = Math.min(start.getDate(), daysInTargetMonth);
+  return new Date(
+    targetYear,
+    targetMonth,
+    clampedDay,
+    start.getHours(),
+    start.getMinutes(),
+    start.getSeconds(),
+    start.getMilliseconds()
+  );
+};
+
 // @desc    Get all loans with filtering
 // @route   GET /api/loans
 // @access  Private
@@ -29,11 +47,17 @@ const getLoans = async (req, res) => {
       query.loanType = loanType;
     }
 
-    if (search) {
-      query.$or = [
-        { loanNumber: { $regex: search, $options: 'i' } }
-      ];
+    if (search && typeof search === 'string') {
+      const escapedSearch = search.trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (escapedSearch) {
+        query.$or = [
+          { loanNumber: { $regex: escapedSearch, $options: 'i' } }
+        ];
+      }
     }
+
+    const parsedPage = Math.max(1, Number.parseInt(page, 10) || 1);
+    const parsedLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 10));
 
     const total = await Loan.countDocuments(query);
     const loans = await Loan.find(query)
@@ -41,15 +65,15 @@ const getLoans = async (req, res) => {
       .populate('loanType', 'name code interestRate')
       .populate('disbursedBy', 'name role')
       .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(Number(limit));
+      .skip((parsedPage - 1) * parsedLimit)
+      .limit(parsedLimit);
 
     res.json({
       success: true,
       loans,
       total,
-      page: Number(page),
-      pages: Math.ceil(total / limit)
+      page: parsedPage,
+      pages: Math.ceil(total / parsedLimit)
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -114,8 +138,10 @@ const disburseLoan = async (req, res) => {
     }
 
     const startDate = disbursementDate ? new Date(disbursementDate) : new Date();
-    const endDate = new Date(startDate);
-    endDate.setMonth(startDate.getMonth() + loan.tenureMonths);
+    if (Number.isNaN(startDate.getTime())) {
+      return res.status(400).json({ success: false, message: 'Invalid disbursementDate provided' });
+    }
+    const endDate = computeLoanTermEndDate(startDate, loan.tenureMonths);
 
     const ref = disbursementRef || `DISB-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -234,26 +260,26 @@ const getClosureSummary = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Loan not found' });
     }
 
-    if (req.user.role === 'customer' && loan.customer._id.toString() !== req.user._id.toString()) {
+    if (req.user.role === 'customer' && loan.customer?._id?.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: 'Access denied' });
     }
 
     const payments = await EMISchedule.find({ loan: loan._id, status: 'paid' }).sort({ emiNumber: 1 });
-    const profile = await CustomerProfile.findOne({ user: loan.customer._id });
+    const profile = await CustomerProfile.findOne({ user: loan.customer?._id });
 
     res.json({
       success: true,
       closureCertificate: {
         certificateNumber: `NOC-${loan.loanNumber}`,
         loanNumber: loan.loanNumber,
-        customerName: loan.customer.name,
-        customerEmail: loan.customer.email,
+        customerName: loan.customer?.name || 'N/A',
+        customerEmail: loan.customer?.email || 'N/A',
         panNumber: profile?.panNumber || 'N/A',
-        loanType: loan.loanType.name,
+        loanType: loan.loanType?.name || 'N/A',
         principalAmount: loan.approvedAmount,
         totalPaid: loan.totalPaid,
-        totalInterestPaid: Math.max(0, loan.totalPaid - loan.approvedAmount),
-        closureDate: loan.closedDate || new Date(),
+        totalInterestPaid: Math.max(0, Math.round((loan.totalPaid - loan.approvedAmount) * 100) / 100),
+        closureDate: loan.status === 'closed' ? (loan.closedDate || new Date()) : null,
         status: loan.status === 'closed' ? 'FULLY_PAID' : loan.status.toUpperCase(),
         isFullyClosed: loan.status === 'closed',
         paidInstallmentsCount: payments.length,
@@ -284,5 +310,6 @@ module.exports = {
   disburseLoan,
   getLoanEMISchedule,
   getClosureSummary,
-  runOverdueCheck
+  runOverdueCheck,
+  computeLoanTermEndDate
 };

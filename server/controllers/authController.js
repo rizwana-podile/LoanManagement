@@ -1,7 +1,10 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const CustomerProfile = require('../models/CustomerProfile');
 const { logAudit } = require('../services/auditService');
+
+const hashResetToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 
 const generateToken = (id) => {
   return jwt.sign({ id }, process.env.JWT_SECRET || 'lms_super_secret_jwt_key_2026_finance_secure', {
@@ -207,7 +210,14 @@ const getMe = async (req, res) => {
 const updateProfile = async (req, res) => {
   try {
     const { name, phone, avatar, password } = req.body;
+    if (password !== undefined && (typeof password !== 'string' || password.length < 6)) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters long' });
+    }
+
     const user = await User.findById(req.user._id).select('+password');
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
 
     if (name) user.name = name;
     if (phone) user.phone = phone;
@@ -250,22 +260,28 @@ const updateProfile = async (req, res) => {
 const forgotPassword = async (req, res) => {
   try {
     const { email } = req.body;
-    const user = await User.findOne({ email: email?.toLowerCase() });
-    if (!user) {
-      return res.status(404).json({ success: false, message: 'No account with that email exists' });
+    if (!email || typeof email !== 'string') {
+      return res.status(400).json({ success: false, message: 'Please provide an email address' });
     }
 
-    // In a real system, send email with reset link; here we return simulated token and confirmation
-    const resetToken = 'RESET-' + Math.random().toString(36).substring(2, 10).toUpperCase();
-    user.resetPasswordToken = resetToken;
-    user.resetPasswordExpire = Date.now() + 30 * 60 * 1000; // 30 minutes
-    await user.save();
-
-    res.json({
+    const user = await User.findOne({ email: email.trim().toLowerCase() });
+    const response = {
       success: true,
-      message: 'Password reset link sent to your registered email address.',
-      demoResetToken: resetToken
-    });
+      message: 'If an account with that email exists, a password reset token has been generated.'
+    };
+
+    if (user && user.status === 'active') {
+      const resetToken = crypto.randomBytes(24).toString('hex');
+      user.resetPasswordToken = hashResetToken(resetToken);
+      user.resetPasswordExpire = Date.now() + 30 * 60 * 1000; // 30 minutes
+      await user.save();
+
+      if (process.env.NODE_ENV !== 'production') {
+        response.demoResetToken = resetToken;
+      }
+    }
+
+    res.json(response);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -277,8 +293,16 @@ const forgotPassword = async (req, res) => {
 const resetPassword = async (req, res) => {
   try {
     const { resetToken, newPassword } = req.body;
+    if (!resetToken || typeof resetToken !== 'string') {
+      return res.status(400).json({ success: false, message: 'Valid resetToken is required' });
+    }
+
+    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
+      return res.status(400).json({ success: false, message: 'New password must be at least 6 characters long' });
+    }
+
     const user = await User.findOne({
-      resetPasswordToken: resetToken,
+      resetPasswordToken: hashResetToken(resetToken.trim()),
       resetPasswordExpire: { $gt: Date.now() }
     });
 
@@ -306,5 +330,6 @@ module.exports = {
   getMe,
   updateProfile,
   forgotPassword,
-  resetPassword
+  resetPassword,
+  hashResetToken
 };

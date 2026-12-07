@@ -1,9 +1,16 @@
+const crypto = require('crypto');
 const LoanApplication = require('../models/LoanApplication');
 const LoanType = require('../models/LoanType');
 const Loan = require('../models/Loan');
 const CustomerProfile = require('../models/CustomerProfile');
 const User = require('../models/User');
 const { calculateEMI } = require('../utils/emiCalculator');
+const {
+  validateLoanApplicationTerms,
+  resolveApprovalTerms,
+  escapeRegex,
+  clampPagination
+} = require('../utils/applicationValidation');
 const { notifyRoles, createNotification } = require('../services/notificationService');
 const { logAudit } = require('../services/auditService');
 
@@ -11,14 +18,16 @@ const { logAudit } = require('../services/auditService');
 const generateAppNumber = async () => {
   const count = await LoanApplication.countDocuments();
   const year = new Date().getFullYear();
-  return `LA-${year}-${String(count + 1).padStart(6, '0')}`;
+  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `LA-${year}-${String(count + 1).padStart(6, '0')}-${suffix}`;
 };
 
 // Helper to generate loan number
 const generateLoanNumber = async () => {
   const count = await Loan.countDocuments();
   const year = new Date().getFullYear();
-  return `LN-${year}-${String(count + 1).padStart(6, '0')}`;
+  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `LN-${year}-${String(count + 1).padStart(6, '0')}-${suffix}`;
 };
 
 // @desc    Submit new loan application (Customer)
@@ -41,22 +50,14 @@ const applyLoan = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid or inactive loan product selected' });
     }
 
-    const amount = Number(requestedAmount);
-    const tenure = Number(tenureMonths);
-
-    if (amount < loanType.minAmount || amount > loanType.maxAmount) {
+    const termCheck = validateLoanApplicationTerms(requestedAmount, tenureMonths, loanType);
+    if (!termCheck.valid) {
       return res.status(400).json({
         success: false,
-        message: `Requested amount must be between ₹${loanType.minAmount.toLocaleString()} and ₹${loanType.maxAmount.toLocaleString()}`
+        message: termCheck.message
       });
     }
-
-    if (tenure < loanType.minTenure || tenure > loanType.maxTenure) {
-      return res.status(400).json({
-        success: false,
-        message: `Tenure must be between ${loanType.minTenure} and ${loanType.maxTenure} months`
-      });
-    }
+    const { amount, tenure } = termCheck;
 
     const applicationNumber = await generateAppNumber();
 
@@ -150,32 +151,49 @@ const getApplications = async (req, res) => {
 
     if (fromDate || toDate) {
       query.createdAt = {};
-      if (fromDate) query.createdAt.$gte = new Date(fromDate);
-      if (toDate) query.createdAt.$lte = new Date(new Date(toDate).setHours(23, 59, 59, 999));
+      if (fromDate) {
+        const parsedFrom = new Date(fromDate);
+        if (Number.isNaN(parsedFrom.getTime())) {
+          return res.status(400).json({ success: false, message: 'Invalid fromDate query parameter' });
+        }
+        query.createdAt.$gte = parsedFrom;
+      }
+      if (toDate) {
+        const parsedTo = new Date(toDate);
+        if (Number.isNaN(parsedTo.getTime())) {
+          return res.status(400).json({ success: false, message: 'Invalid toDate query parameter' });
+        }
+        parsedTo.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = parsedTo;
+      }
     }
 
     if (search) {
-      query.$or = [
-        { applicationNumber: { $regex: search, $options: 'i' } },
-        { purpose: { $regex: search, $options: 'i' } }
-      ];
+      const safeSearch = escapeRegex(search);
+      if (safeSearch) {
+        query.$or = [
+          { applicationNumber: { $regex: safeSearch, $options: 'i' } },
+          { purpose: { $regex: safeSearch, $options: 'i' } }
+        ];
+      }
     }
 
+    const { page: safePage, limit: safeLimit, skip } = clampPagination(page, limit);
     const total = await LoanApplication.countDocuments(query);
     const applications = await LoanApplication.find(query)
       .populate('customer', 'name email phone avatar')
       .populate('loanType', 'name code interestRate')
       .populate('assignedOfficer', 'name email employeeId')
       .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(Number(limit));
+      .skip(skip)
+      .limit(safeLimit);
 
     res.json({
       success: true,
       applications,
       total,
-      page: Number(page),
-      pages: Math.ceil(total / limit)
+      page: safePage,
+      pages: Math.ceil(total / safeLimit)
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -417,9 +435,11 @@ const approveApplication = async (req, res) => {
       return res.status(400).json({ success: false, message: `Application is already ${application.status}` });
     }
 
-    const finalAmount = Number(approvedAmount) || application.requestedAmount;
-    const finalRate = Number(interestRate) || application.loanType.interestRate;
-    const finalTenure = Number(tenureMonths) || application.tenureMonths;
+    const terms = resolveApprovalTerms({ approvedAmount, interestRate, tenureMonths }, application);
+    if (!terms.valid) {
+      return res.status(400).json({ success: false, message: terms.message });
+    }
+    const { finalAmount, finalRate, finalTenure } = terms;
 
     // Calculate preliminary EMI & fee
     const processingFeeRate = application.loanType.processingFeeRate || 1.5;

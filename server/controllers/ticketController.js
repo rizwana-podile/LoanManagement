@@ -1,11 +1,17 @@
+const crypto = require('crypto');
 const SupportTicket = require('../models/SupportTicket');
 const { notifyRoles, createNotification } = require('../services/notificationService');
 const { logAudit } = require('../services/auditService');
 
+const TICKET_CATEGORIES = ['payment', 'document', 'emi', 'closure', 'address', 'general'];
+const TICKET_PRIORITIES = ['low', 'medium', 'high', 'urgent'];
+const TICKET_STATUSES = ['open', 'in_progress', 'waiting_for_customer', 'resolved', 'closed'];
+
 const generateTicketNumber = async () => {
   const count = await SupportTicket.countDocuments();
   const year = new Date().getFullYear();
-  return `TKT-${year}-${String(count + 1).padStart(6, '0')}`;
+  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `TKT-${year}-${String(count + 1).padStart(6, '0')}-${suffix}`;
 };
 
 // @desc    Create new support ticket (Customer)
@@ -15,8 +21,18 @@ const createTicket = async (req, res) => {
   try {
     const { subject, category, priority, message } = req.body;
 
-    if (!subject || !message) {
+    if (!subject || typeof subject !== 'string' || !subject.trim() || !message || typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ success: false, message: 'Subject and message are required' });
+    }
+
+    const resolvedCategory = category || 'general';
+    if (!TICKET_CATEGORIES.includes(resolvedCategory)) {
+      return res.status(400).json({ success: false, message: `Invalid ticket category: ${resolvedCategory}` });
+    }
+
+    const resolvedPriority = priority || 'medium';
+    if (!TICKET_PRIORITIES.includes(resolvedPriority)) {
+      return res.status(400).json({ success: false, message: `Invalid ticket priority: ${resolvedPriority}` });
     }
 
     const ticketNumber = await generateTicketNumber();
@@ -24,15 +40,15 @@ const createTicket = async (req, res) => {
     const ticket = await SupportTicket.create({
       ticketNumber,
       customer: req.user._id,
-      subject,
-      category: category || 'general',
-      priority: priority || 'medium',
+      subject: subject.trim(),
+      category: resolvedCategory,
+      priority: resolvedPriority,
       status: 'open',
       messages: [{
         sender: req.user._id,
         senderRole: req.user.role,
         senderName: req.user.name,
-        message,
+        message: message.trim(),
         createdAt: new Date()
       }]
     });
@@ -79,11 +95,14 @@ const getTickets = async (req, res) => {
     if (category && category !== 'all') query.category = category;
     if (priority && priority !== 'all') query.priority = priority;
 
-    if (search) {
-      query.$or = [
-        { ticketNumber: { $regex: search, $options: 'i' } },
-        { subject: { $regex: search, $options: 'i' } }
-      ];
+    if (search && typeof search === 'string') {
+      const escapedSearch = search.trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (escapedSearch) {
+        query.$or = [
+          { ticketNumber: { $regex: escapedSearch, $options: 'i' } },
+          { subject: { $regex: escapedSearch, $options: 'i' } }
+        ];
+      }
     }
 
     const tickets = await SupportTicket.find(query)
@@ -126,7 +145,7 @@ const getTicketById = async (req, res) => {
 const replyTicket = async (req, res) => {
   try {
     const { message } = req.body;
-    if (!message) {
+    if (!message || typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ success: false, message: 'Reply message cannot be empty' });
     }
 
@@ -135,11 +154,15 @@ const replyTicket = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Ticket not found' });
     }
 
+    if (req.user.role === 'customer' && ticket.customer._id.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+
     ticket.messages.push({
       sender: req.user._id,
       senderRole: req.user.role,
       senderName: req.user.name,
-      message,
+      message: message.trim(),
       createdAt: new Date()
     });
 
@@ -177,6 +200,10 @@ const replyTicket = async (req, res) => {
 const updateTicketStatus = async (req, res) => {
   try {
     const { status } = req.body;
+    if (!status || !TICKET_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: `Invalid ticket status: ${status}` });
+    }
+
     const ticket = await SupportTicket.findById(req.params.id).populate('customer');
 
     if (!ticket) {

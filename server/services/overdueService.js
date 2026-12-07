@@ -3,6 +3,44 @@ const Loan = require('../models/Loan');
 const { createNotification, notifyRoles } = require('./notificationService');
 const { logAudit } = require('./auditService');
 
+/**
+ * Compute days overdue and pro-rated monthly penalty amount for an installment.
+ * Preserves explicit 0% penaltyRate instead of falling back to the 2% default.
+ */
+function computeOverduePenalty(emiAmount, dueDateInput, nowInput = new Date(), penaltyRate = 2.0) {
+  const dueDate = new Date(dueDateInput);
+  const now = new Date(nowInput);
+
+  if (Number.isNaN(dueDate.getTime()) || Number.isNaN(now.getTime())) {
+    throw new Error('Invalid dueDate or reference date');
+  }
+
+  const amount = Number(emiAmount);
+  const rate = Number(penaltyRate ?? 2.0);
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new Error('EMI amount must be a non-negative finite number');
+  }
+  if (!Number.isFinite(rate) || rate < 0) {
+    throw new Error('Penalty rate must be a non-negative finite number');
+  }
+
+  const diffMs = now.getTime() - dueDate.getTime();
+  if (diffMs <= 0) {
+    return { daysOverdue: 0, penaltyAmount: 0 };
+  }
+
+  const daysOverdue = Math.max(1, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+  const penaltyAmount = Math.round((amount * (rate / 100) * Math.max(1, daysOverdue / 30)) * 100) / 100;
+
+  return { daysOverdue, penaltyAmount };
+}
+
+function deriveOverdueLoanStatus(currentStatus, daysOverdue) {
+  if (daysOverdue > 90) return 'defaulted';
+  if (currentStatus === 'active') return 'overdue';
+  return currentStatus;
+}
+
 const checkOverdueInstallments = async () => {
   try {
     const now = new Date();
@@ -19,17 +57,13 @@ const checkOverdueInstallments = async () => {
 
     for (const emi of dueInstallments) {
       const dueDate = new Date(emi.dueDate);
-      const diffMs = now.getTime() - dueDate.getTime();
-      const daysOverdue = Math.max(1, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-
       const loan = emi.loan;
       if (!loan || loan.status === 'closed' || loan.status === 'cancelled') {
         continue;
       }
 
-      const penaltyRate = loan.loanType?.latePaymentPenaltyRate || 2.0; // 2% per month
-      // Pro-rated monthly penalty on emiAmount
-      const penaltyAmount = Math.round((emi.emiAmount * (penaltyRate / 100) * Math.max(1, daysOverdue / 30)) * 100) / 100;
+      const penaltyRate = loan.loanType?.latePaymentPenaltyRate ?? 2.0;
+      const { daysOverdue, penaltyAmount } = computeOverduePenalty(emi.emiAmount, dueDate, now, penaltyRate);
 
       const prevStatus = emi.status;
       emi.status = 'overdue';
@@ -44,11 +78,7 @@ const checkOverdueInstallments = async () => {
       });
 
       loan.overdueEmiCount = allOverdueForLoan.length;
-      if (daysOverdue > 90) {
-        loan.status = 'defaulted';
-      } else if (loan.status === 'active') {
-        loan.status = 'overdue';
-      }
+      loan.status = deriveOverdueLoanStatus(loan.status, daysOverdue);
       await loan.save();
 
       // Only notify if it wasn't already marked overdue before
@@ -91,4 +121,8 @@ const checkOverdueInstallments = async () => {
   }
 };
 
-module.exports = { checkOverdueInstallments };
+module.exports = {
+  checkOverdueInstallments,
+  computeOverduePenalty,
+  deriveOverdueLoanStatus
+};

@@ -1,19 +1,25 @@
+const crypto = require('crypto');
 const Payment = require('../models/Payment');
 const EMISchedule = require('../models/EMISchedule');
 const Loan = require('../models/Loan');
 const { createNotification, notifyRoles } = require('../services/notificationService');
 const { logAudit } = require('../services/auditService');
 
+const CONFIRMABLE_STATUSES = ['successful', 'failed', 'cancelled'];
+const ALLOWED_PAYMENT_METHODS = ['upi', 'net_banking', 'debit_card', 'credit_card', 'bank_transfer', 'cash'];
+
 const generateTxnId = async () => {
   const count = await Payment.countDocuments();
   const year = new Date().getFullYear();
-  return `TXN-${year}-${String(count + 1).padStart(6, '0')}`;
+  const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `TXN-${year}-${String(count + 1).padStart(6, '0')}-${suffix}`;
 };
 
 const generateReceiptNumber = async () => {
   const count = await Payment.countDocuments();
   const year = new Date().getFullYear();
-  return `RCP-${year}-${String(count + 1).padStart(6, '0')}`;
+  const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `RCP-${year}-${String(count + 1).padStart(6, '0')}-${suffix}`;
 };
 
 // @desc    Initiate simulated payment session
@@ -72,6 +78,18 @@ const confirmPayment = async (req, res) => {
       gatewayReference
     } = req.body;
 
+    if (!emiId) {
+      return res.status(400).json({ success: false, message: 'emiId is required' });
+    }
+
+    if (!CONFIRMABLE_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: `Invalid payment confirmation status: ${status}` });
+    }
+
+    if (!ALLOWED_PAYMENT_METHODS.includes(paymentMethod)) {
+      return res.status(400).json({ success: false, message: `Invalid payment method: ${paymentMethod}` });
+    }
+
     const emi = await EMISchedule.findById(emiId).populate({
       path: 'loan',
       populate: { path: 'customer loanType' }
@@ -79,6 +97,10 @@ const confirmPayment = async (req, res) => {
 
     if (!emi) {
       return res.status(404).json({ success: false, message: 'EMI installment not found' });
+    }
+
+    if (req.user.role === 'customer' && emi.customer.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Unauthorized to confirm payment for another customer' });
     }
 
     if (emi.status === 'paid') {
@@ -262,12 +284,18 @@ const getPayments = async (req, res) => {
       if (toDate) query.paymentDate.$lte = new Date(new Date(toDate).setHours(23, 59, 59, 999));
     }
 
-    if (search) {
-      query.$or = [
-        { transactionId: { $regex: search, $options: 'i' } },
-        { receiptNumber: { $regex: search, $options: 'i' } }
-      ];
+    if (search && typeof search === 'string') {
+      const escapedSearch = search.trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (escapedSearch) {
+        query.$or = [
+          { transactionId: { $regex: escapedSearch, $options: 'i' } },
+          { receiptNumber: { $regex: escapedSearch, $options: 'i' } }
+        ];
+      }
     }
+
+    const parsedPage = Math.max(1, Number.parseInt(page, 10) || 1);
+    const parsedLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 10));
 
     const total = await Payment.countDocuments(query);
     const payments = await Payment.find(query)
@@ -275,15 +303,15 @@ const getPayments = async (req, res) => {
       .populate('loan', 'loanNumber approvedAmount')
       .populate('emiSchedule', 'emiNumber dueDate')
       .sort({ paymentDate: -1 })
-      .skip((page - 1) * limit)
-      .limit(Number(limit));
+      .skip((parsedPage - 1) * parsedLimit)
+      .limit(parsedLimit);
 
     res.json({
       success: true,
       payments,
       total,
-      page: Number(page),
-      pages: Math.ceil(total / limit)
+      page: parsedPage,
+      pages: Math.ceil(total / parsedLimit)
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

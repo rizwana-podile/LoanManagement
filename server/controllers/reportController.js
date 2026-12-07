@@ -4,6 +4,7 @@ const Payment = require('../models/Payment');
 const EMISchedule = require('../models/EMISchedule');
 const User = require('../models/User');
 const CustomerProfile = require('../models/CustomerProfile');
+const { parseReportDateRange, buildReportCsv } = require('../utils/reportHelpers');
 
 // @desc    Get dynamic reports data
 // @route   GET /api/reports/:reportType
@@ -13,10 +14,9 @@ const getReport = async (req, res) => {
     const { reportType } = req.params;
     const { fromDate, toDate, status, loanType, exportCsv } = req.query;
 
-    const dateFilter = {};
-    if (fromDate || toDate) {
-      if (fromDate) dateFilter.$gte = new Date(fromDate);
-      if (toDate) dateFilter.$lte = new Date(new Date(toDate).setHours(23, 59, 59, 999));
+    const { filter: dateFilter, error: dateError } = parseReportDateRange(fromDate, toDate);
+    if (dateError) {
+      return res.status(400).json({ success: false, message: dateError });
     }
 
     let reportData = [];
@@ -181,7 +181,7 @@ const getReport = async (req, res) => {
           daysOverdue: inst.daysOverdue,
           penaltyAmount: inst.penaltyAmount,
           totalPayable: Math.round((inst.emiAmount + inst.penaltyAmount) * 100) / 100,
-          loanStatus: inst.loan?.status.toUpperCase() || 'N/A'
+          loanStatus: inst.loan?.status?.toUpperCase() || 'N/A'
         }));
         columns = ['loanNumber', 'customerName', 'customerPhone', 'installmentNumber', 'dueDate', 'emiAmount', 'daysOverdue', 'penaltyAmount', 'totalPayable', 'loanStatus'];
         break;
@@ -240,14 +240,11 @@ const getReport = async (req, res) => {
 
     // CSV Export option
     if (exportCsv === 'true') {
-      const header = columns.join(',');
-      const rows = reportData.map(row =>
-        columns.map(col => `"${String(row[col] ?? '').replace(/"/g, '""')}"`).join(',')
-      );
-      const csv = [header, ...rows].join('\n');
+      const csv = buildReportCsv(columns, reportData);
+      const safeReportType = String(reportType).replace(/[^a-zA-Z0-9_-]/g, '');
 
-      res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', `attachment; filename=${reportType}_report_${Date.now()}.csv`);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeReportType}_report_${Date.now()}.csv"`);
       return res.status(200).send(csv);
     }
 

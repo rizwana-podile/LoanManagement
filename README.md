@@ -151,3 +151,17 @@ Visit **`http://localhost:5173`** in your browser.
 - Official printable Payment Receipts with digital verification stamps
 - Formal No Dues Certificate (NOC) issuance upon 100% amortization
 - CSV export for all 8 institutional reports
+
+---
+
+## Docker & Testing
+
+```bash
+JWT_SECRET=your_secure_secret docker compose up -d --build
+```
+
+Run server unit tests:
+```bash
+cd server
+npx jest --runInBand tests/unit
+```

@@ -57,18 +57,27 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 5000;
 
 let server;
-if (process.env.NODE_ENV !== 'test') {
+let overdueTimer;
+if (process.env.NODE_ENV !== 'test' && require.main === module) {
   connectDB().then(() => {
     server = app.listen(PORT, () => {
       console.log(`[Server] Loan Management System backend running on port ${PORT}`);
       console.log(`[Server] Environment: ${process.env.NODE_ENV || 'development'}`);
 
-      // Run overdue check periodically in background (every 30 mins)
-      setInterval(() => {
-        checkOverdueInstallments().catch(e => console.error('[Cron] Overdue check error:', e.message));
+      overdueTimer = setInterval(() => {
+        checkOverdueInstallments().catch((e) => console.error('[Cron] Overdue check error:', e.message));
       }, 30 * 60 * 1000);
+      if (overdueTimer.unref) overdueTimer.unref();
     });
-  }).catch(err => {
+
+    const shutdown = (signal) => {
+      console.log(`[Server] ${signal} received. Closing LMS server...`);
+      if (overdueTimer) clearInterval(overdueTimer);
+      if (server) server.close(() => process.exit(0));
+    };
+    process.once('SIGINT', () => shutdown('SIGINT'));
+    process.once('SIGTERM', () => shutdown('SIGTERM'));
+  }).catch((err) => {
     console.error('[Server] Fatal startup error:', err);
   });
 }

@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const CustomerProfile = require('../models/CustomerProfile');
 const User = require('../models/User');
 const Loan = require('../models/Loan');
@@ -5,12 +6,39 @@ const LoanApplication = require('../models/LoanApplication');
 const { logAudit } = require('../services/auditService');
 const { createNotification } = require('../services/notificationService');
 
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+const AADHAAR_REGEX = /^\d{12}$/;
+
+function toPlainObject(val) {
+  if (!val || typeof val !== 'object') return {};
+  return typeof val.toObject === 'function' ? val.toObject() : { ...val };
+}
+
+function validateKycIds(panNumber, aadhaarNumber) {
+  if (panNumber !== undefined && panNumber !== null && String(panNumber).trim() !== '') {
+    const cleanPan = String(panNumber).trim().toUpperCase();
+    if (!PAN_REGEX.test(cleanPan)) {
+      return { error: 'Invalid PAN number format (expected e.g. ABCDE1234F)' };
+    }
+  }
+  if (aadhaarNumber !== undefined && aadhaarNumber !== null && String(aadhaarNumber).trim() !== '') {
+    const cleanAadhaar = String(aadhaarNumber).replace(/[\s-]/g, '');
+    if (!AADHAAR_REGEX.test(cleanAadhaar)) {
+      return { error: 'Invalid Aadhaar number format (expected 12 digits)' };
+    }
+  }
+  return { error: null };
+}
+
 // @desc    Get customer profile
 // @route   GET /api/customers/profile
 // @access  Private (Customer or Staff)
 const getProfile = async (req, res) => {
   try {
     const userId = req.query.userId || req.user._id;
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      return res.status(400).json({ success: false, message: 'Invalid user ID format' });
+    }
 
     // Only staff can view other users' profiles
     if (userId.toString() !== req.user._id.toString() && req.user.role === 'customer') {
@@ -48,19 +76,30 @@ const updateProfile = async (req, res) => {
       aadhaarNumber
     } = req.body;
 
+    const kycCheck = validateKycIds(panNumber, aadhaarNumber);
+    if (kycCheck.error) {
+      return res.status(400).json({ success: false, message: kycCheck.error });
+    }
+
     let profile = await CustomerProfile.findOne({ user: req.user._id });
     if (!profile) {
       profile = new CustomerProfile({ user: req.user._id });
     }
 
-    if (personalInfo) profile.personalInfo = { ...profile.personalInfo, ...personalInfo };
-    if (employmentInfo) profile.employmentInfo = { ...profile.employmentInfo, ...employmentInfo };
-    if (financialInfo) profile.financialInfo = { ...profile.financialInfo, ...financialInfo };
-    if (panNumber) profile.panNumber = panNumber.toUpperCase();
-    if (aadhaarNumber) profile.aadhaarNumber = aadhaarNumber;
+    if (personalInfo && typeof personalInfo === 'object' && !Array.isArray(personalInfo)) {
+      profile.personalInfo = { ...toPlainObject(profile.personalInfo), ...personalInfo };
+    }
+    if (employmentInfo && typeof employmentInfo === 'object' && !Array.isArray(employmentInfo)) {
+      profile.employmentInfo = { ...toPlainObject(profile.employmentInfo), ...employmentInfo };
+    }
+    if (financialInfo && typeof financialInfo === 'object' && !Array.isArray(financialInfo)) {
+      profile.financialInfo = { ...toPlainObject(profile.financialInfo), ...financialInfo };
+    }
+    if (panNumber) profile.panNumber = String(panNumber).trim().toUpperCase();
+    if (aadhaarNumber) profile.aadhaarNumber = String(aadhaarNumber).replace(/[\s-]/g, '');
 
     // Determine KYC completeness
-    if (profile.panNumber && profile.personalInfo.address && profile.employmentInfo.monthlyIncome > 0) {
+    if (profile.panNumber && profile.personalInfo?.address && profile.employmentInfo?.monthlyIncome > 0) {
       if (profile.kycStatus === 'incomplete') {
         profile.kycStatus = 'pending';
       }
@@ -298,5 +337,6 @@ module.exports = {
   uploadDocument,
   getAllCustomers,
   getCustomerById,
-  verifyKycDocument
+  verifyKycDocument,
+  _helpers: { validateKycIds, toPlainObject }
 };

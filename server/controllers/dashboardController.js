@@ -8,9 +8,10 @@ const AuditLog = require('../models/AuditLog');
 
 // Helper to calculate date boundaries
 const getDateBoundary = (period) => {
-  const now = new Date();
   if (period === 'today') {
-    return new Date(now.setHours(0, 0, 0, 0));
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    return start;
   } else if (period === '7d') {
     const d = new Date();
     d.setDate(d.getDate() - 7);
@@ -108,7 +109,7 @@ const getAdminDashboard = async (req, res) => {
       { $group: { _id: '$status', count: { $sum: 1 } } }
     ]);
     const statusDistribution = statusDistributionRaw.map(s => ({
-      name: s._id.replace('_', ' ').toUpperCase(),
+      name: String(s._id || 'unknown').replace(/_/g, ' ').toUpperCase(),
       value: s.count
     }));
 
@@ -268,9 +269,9 @@ const getCustomerDashboard = async (req, res) => {
 
     // Overall customer stats
     const allLoans = await Loan.find({ customer: customerId });
-    const totalBorrowed = allLoans.reduce((acc, l) => acc + l.approvedAmount, 0);
-    const totalPaid = allLoans.reduce((acc, l) => acc + l.totalPaid, 0);
-    const totalOutstanding = allLoans.reduce((acc, l) => acc + l.totalOutstanding, 0);
+    const totalBorrowed = allLoans.reduce((acc, l) => acc + (Number.isFinite(l.approvedAmount) ? l.approvedAmount : 0), 0);
+    const totalPaid = allLoans.reduce((acc, l) => acc + (Number.isFinite(l.totalPaid) ? l.totalPaid : 0), 0);
+    const totalOutstanding = allLoans.reduce((acc, l) => acc + (Number.isFinite(l.totalOutstanding) ? l.totalOutstanding : 0), 0);
 
     const activeApplications = await LoanApplication.find({
       customer: customerId,

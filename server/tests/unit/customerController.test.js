@@ -1,6 +1,4 @@
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const customerController = require('../../controllers/customerController');
+﻿const customerController = require('../../controllers/customerController');
 
 function createRes() {
   return {
@@ -11,20 +9,22 @@ function createRes() {
   };
 }
 
-test('validateKycIds validates PAN and Aadhaar formats strictly', () => {
-  assert.ok(customerController._helpers.validateKycIds('BADPAN', undefined).error);
-  assert.ok(customerController._helpers.validateKycIds(undefined, '12345').error);
-  assert.equal(customerController._helpers.validateKycIds('abcde1234f', '1234 5678 9012').error, null);
-});
+describe('customerController KYC and ObjectId guards', () => {
+  test('validateKycIds validates PAN and Aadhaar formats strictly', () => {
+    expect(customerController._helpers.validateKycIds('BADPAN', undefined).error).toBeTruthy();
+    expect(customerController._helpers.validateKycIds(undefined, '12345').error).toBeTruthy();
+    expect(customerController._helpers.validateKycIds('abcde1234f', '1234 5678 9012').error).toBeNull();
+  });
 
-test('getProfile rejects malformed userId ObjectId with 400', async () => {
-  const res = createRes();
-  await customerController.getProfile({ query: { userId: 'invalid-id' }, user: { _id: '507f1f77bcf86cd799439011', role: 'admin' } }, res);
-  assert.equal(res.statusCode, 400);
-});
+  test('getProfile rejects malformed userId ObjectId with 400', async () => {
+    const res = createRes();
+    await customerController.getProfile({ query: { userId: 'invalid-id' }, user: { _id: '507f1f77bcf86cd799439011', role: 'admin' } }, res);
+    expect(res.statusCode).toBe(400);
+  });
 
-test('updateProfile rejects malformed PAN format with 400', async () => {
-  const res = createRes();
-  await customerController.updateProfile({ body: { panNumber: '12345' }, user: { _id: '507f1f77bcf86cd799439011' } }, res);
-  assert.equal(res.statusCode, 400);
+  test('updateProfile rejects malformed PAN format with 400', async () => {
+    const res = createRes();
+    await customerController.updateProfile({ body: { panNumber: '12345' }, user: { _id: '507f1f77bcf86cd799439011' } }, res);
+    expect(res.statusCode).toBe(400);
+  });
 });

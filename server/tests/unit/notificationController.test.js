@@ -1,6 +1,4 @@
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const notificationController = require('../../controllers/notificationController');
+﻿const notificationController = require('../../controllers/notificationController');
 
 function createRes() {
   return {
@@ -11,15 +9,17 @@ function createRes() {
   };
 }
 
-test('parseNotificationLimit clamps limit between 1 and 100 with default 50', () => {
-  assert.equal(notificationController._helpers.parseNotificationLimit(undefined), 50);
-  assert.equal(notificationController._helpers.parseNotificationLimit('-5'), 50);
-  assert.equal(notificationController._helpers.parseNotificationLimit('5000'), 100);
-  assert.equal(notificationController._helpers.parseNotificationLimit('25'), 25);
-});
+describe('notificationController bounds and ObjectId guards', () => {
+  test('parseNotificationLimit clamps limit between 1 and 100 with default 50', () => {
+    expect(notificationController._helpers.parseNotificationLimit(undefined)).toBe(50);
+    expect(notificationController._helpers.parseNotificationLimit('-5')).toBe(50);
+    expect(notificationController._helpers.parseNotificationLimit('5000')).toBe(100);
+    expect(notificationController._helpers.parseNotificationLimit('25')).toBe(25);
+  });
 
-test('markAsRead returns 400 when notification ID is not a valid ObjectId', async () => {
-  const res = createRes();
-  await notificationController.markAsRead({ params: { id: 'bad-id' }, user: { _id: '507f1f77bcf86cd799439011' } }, res);
-  assert.equal(res.statusCode, 400);
+  test('markAsRead returns 400 when notification ID is not a valid ObjectId', async () => {
+    const res = createRes();
+    await notificationController.markAsRead({ params: { id: 'bad-id' }, user: { _id: '507f1f77bcf86cd799439011' } }, res);
+    expect(res.statusCode).toBe(400);
+  });
 });

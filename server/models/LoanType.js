@@ -20,12 +20,14 @@ const loanTypeSchema = new mongoose.Schema({
   minAmount: {
     type: Number,
     required: true,
-    default: 10000
+    default: 10000,
+    min: 1
   },
   maxAmount: {
     type: Number,
     required: true,
-    default: 5000000
+    default: 5000000,
+    min: 1
   },
   interestRate: {
     type: Number,
@@ -49,7 +51,9 @@ const loanTypeSchema = new mongoose.Schema({
   },
   processingFeeRate: {
     type: Number, // Percentage e.g. 1.5%
-    default: 1.5
+    default: 1.5,
+    min: 0,
+    max: 100
   },
   latePaymentPenaltyRate: {
     type: Number, // Monthly penalty percentage on overdue installment e.g. 2.0%

@@ -27,15 +27,18 @@ const paymentSchema = new mongoose.Schema({
   },
   amount: {
     type: Number,
-    required: true
+    required: true,
+    min: 0
   },
   lateFee: {
     type: Number,
-    default: 0
+    default: 0,
+    min: 0
   },
   totalPaid: {
     type: Number,
-    required: true
+    required: true,
+    min: 0
   },
   paymentMethod: {
     type: String,

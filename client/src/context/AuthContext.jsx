@@ -5,11 +5,15 @@ const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem('lms_user');
-    return saved ? JSON.parse(saved) : null;
+    try {
+      const saved = localStorage.getItem('lms_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
   });
   const [profile, setProfile] = useState(null);
-  const [token, setToken] = useState(() => localStorage.getItem('lms_token') || null);
+  const [token, setToken] = useState(() => (() => { try { return localStorage.getItem('lms_token') || null; } catch { return null; } })());
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {

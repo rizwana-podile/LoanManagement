@@ -23,23 +23,30 @@ const loanSchema = new mongoose.Schema({
   },
   approvedAmount: {
     type: Number,
-    required: true
+    required: true,
+    min: 1
   },
   interestRate: {
     type: Number, // Annual rate %
-    required: true
+    required: true,
+    min: 0,
+    max: 100
   },
   tenureMonths: {
     type: Number,
-    required: true
+    required: true,
+    min: 1,
+    max: 600
   },
   processingFee: {
     type: Number,
-    default: 0
+    default: 0,
+    min: 0
   },
   netDisbursementAmount: {
     type: Number,
-    required: true
+    required: true,
+    min: 0
   },
   disbursementDate: {
     type: Date

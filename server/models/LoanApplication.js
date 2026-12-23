@@ -18,11 +18,14 @@ const loanApplicationSchema = new mongoose.Schema({
   },
   requestedAmount: {
     type: Number,
-    required: true
+    required: true,
+    min: 1
   },
   tenureMonths: {
     type: Number,
-    required: true
+    required: true,
+    min: 1,
+    max: 600
   },
   purpose: {
     type: String,

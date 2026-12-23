@@ -24,10 +24,12 @@ const emiScheduleSchema = new mongoose.Schema({
     required: true
   },
   principalComponent: {
+    min: 0,
     type: Number,
     required: true
   },
   interestComponent: {
+    min: 0,
     type: Number,
     required: true
   },
